@@ -213,7 +213,7 @@ def test_dangling_link_is_repointed_without_force(world):
 
 
 def test_existing_link_into_private_repo_is_kept_even_with_force(world):
-    """faramir's todoist points at the private telemetry shim; never undo that."""
+    """With no private manifest yet, never undo faramir's telemetry shim."""
     shim = world["priv"] / "bin" / "todoist"
     _exe(shim)
     dest = world["dest"]
@@ -224,6 +224,25 @@ def test_existing_link_into_private_repo_is_kept_even_with_force(world):
         assert r.returncode == 0, r.stdout + r.stderr
         assert "kept     todoist" in r.stdout
         assert os.readlink(dest / "todoist") == str(shim)
+
+
+def test_once_private_manifest_exists_it_decides(world):
+    """Off faramir, a stale shim link goes back to the public wrapper with --force."""
+    priv = world["priv"]
+    shim = priv / "bin" / "todoist"
+    _exe(shim)
+    (priv / "bin" / "symlinks.manifest").write_text("todoist bin/todoist vps\n")
+    dest = world["dest"]
+    dest.mkdir(parents=True)
+    (dest / "todoist").symlink_to(shim)
+    r = run(world)
+    assert r.returncode == 1 and "DIFFERS  todoist" in r.stdout
+    r = run(world, "--force")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert os.readlink(dest / "todoist") == str(world["pub"] / "bin" / "todoist")
+    r = run(world, "--vps", "--force")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert os.readlink(dest / "todoist") == str(shim)
 
 
 def test_private_vps_entries_only_with_vps(world):

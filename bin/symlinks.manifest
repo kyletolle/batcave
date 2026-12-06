@@ -7,8 +7,7 @@
 # batcave-private can keep its own bin/symlinks.manifest in the same format.
 # When it exists it is read after this one, and a name it lists wins on every
 # machine, so tag faramir-only overrides there `vps` (e.g. the todoist and
-# sleep-update telemetry shims, which need bat-track). An existing link that
-# already points into batcave-private is always left alone.
+# sleep-update telemetry shims, which need bat-track).
 
 batspeaker          bin/batspeaker
 claude-start        bin/claude-start

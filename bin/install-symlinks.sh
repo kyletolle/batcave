@@ -10,8 +10,12 @@
 # What gets linked comes from bin/symlinks.manifest in this repo, plus
 # bin/symlinks.manifest in batcave-private when that repo is found (by default
 # the sibling directory ../batcave-private). Private entries are read last and
-# win on a name clash. A link that already points into batcave-private (the
-# telemetry shims on faramir) is kept, even with --force.
+# win on a name clash. If batcave-private is there but has no manifest yet, a
+# link that already points into it (faramir's telemetry shims) is kept, even
+# with --force; once its manifest exists, the manifests decide.
+#
+# Rebuilding faramir: bootstrap-vps.sh links todoist to the public wrapper, so
+# run this afterwards with --vps --force to put the private shims back.
 #
 # Safe to re-run. A link that already resolves to the right file is left as is,
 # however it was written. A dangling link is repointed. A link to somewhere
@@ -113,9 +117,11 @@ if [[ $PRIVATE_GIVEN -eq 1 && ! -d "$PRIVATE_DIR" ]]; then
 fi
 PRIVATE_REAL="$(readlink -f "$PRIVATE_DIR" 2>/dev/null || echo "$PRIVATE_DIR")"
 
+PRIVATE_READ=0
 if [[ $USE_PRIVATE -eq 1 ]]; then
   PRIVATE_DIR="$PRIVATE_REAL"
   if [[ -f "$PRIVATE_DIR/bin/symlinks.manifest" ]]; then
+    PRIVATE_READ=1
     read_manifest "$PRIVATE_DIR/bin/symlinks.manifest" "$PRIVATE_DIR" "batcave-private"
   else
     echo "  (no batcave-private manifest at $PRIVATE_DIR/bin/symlinks.manifest; public links only)"
@@ -154,7 +160,7 @@ for name in ${NAMES[@]+"${NAMES[@]}"}; do
       replace_with_link
       echo "  relinked $name -> $target (was dangling: $current)"
       linked=$((linked + 1))
-    elif [[ $USE_PRIVATE -eq 1 && "$resolved" == "$PRIVATE_REAL"/* && "${SOURCES[$name]}" == "batcave" ]]; then
+    elif [[ $USE_PRIVATE -eq 1 && $PRIVATE_READ -eq 0 && "$resolved" == "$PRIVATE_REAL"/* ]]; then
       echo "  kept     $name -> $current (batcave-private version)"
       ok=$((ok + 1))
     elif [[ $FORCE -eq 1 ]]; then
