@@ -108,7 +108,7 @@ def test_no_private_flag_ignores_private_repo(world):
     assert links(world["dest"])["todoist"] == str(world["pub"] / "bin" / "todoist")
 
 
-def test_never_overwrites_a_real_file(world):
+def test_never_overwrites_a_real_file_without_force(world):
     dest = world["dest"]
     dest.mkdir(parents=True)
     (dest / "todoist").write_text("hand-written wrapper\n")
@@ -121,14 +121,16 @@ def test_never_overwrites_a_real_file(world):
     assert set(links(dest)) == {"sleep-update", "tts"}
 
 
-def test_symlink_pointing_elsewhere_needs_force(world):
+def test_symlink_pointing_elsewhere_needs_force(world, tmp_path):
     dest = world["dest"]
     dest.mkdir(parents=True)
-    (dest / "todoist").symlink_to("/somewhere/else/todoist")
+    _exe(tmp_path / "somewhere" / "else" / "todoist")
+    elsewhere = str(tmp_path / "somewhere" / "else" / "todoist")
+    (dest / "todoist").symlink_to(elsewhere)
     r = run(world)
     assert r.returncode == 1
     assert "DIFFERS" in r.stdout
-    assert os.readlink(dest / "todoist") == "/somewhere/else/todoist"
+    assert os.readlink(dest / "todoist") == elsewhere
 
     r = run(world, "--force")
     assert r.returncode == 0, r.stdout + r.stderr
@@ -165,7 +167,114 @@ def test_custom_dest(world, tmp_path):
     assert set(links(dest)) == {"sleep-update", "todoist", "tts"}
 
 
+def test_force_moves_a_real_file_aside(world):
+    dest = world["dest"]
+    dest.mkdir(parents=True)
+    (dest / "todoist").write_text("old heredoc wrapper\n")
+    (dest / "todoist.bak").write_text("an earlier backup\n")
+    r = run(world, "--force")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert os.readlink(dest / "todoist") == str(world["pub"] / "bin" / "todoist")
+    assert (dest / "todoist.bak").read_text() == "an earlier backup\n"
+    assert (dest / "todoist.bak.1").read_text() == "old heredoc wrapper\n"
+
+
+def test_directory_in_the_way_is_never_touched(world):
+    dest = world["dest"]
+    (dest / "todoist").mkdir(parents=True)
+    r = run(world, "--force")
+    assert r.returncode == 1
+    assert "is a directory" in r.stdout
+    assert (dest / "todoist").is_dir() and not (dest / "todoist").is_symlink()
+
+
+def test_equivalent_paths_count_as_in_place(world, tmp_path):
+    """Relative links and links through a symlinked dir reach the same file."""
+    dest = world["dest"]
+    dest.mkdir(parents=True)
+    alias = tmp_path / "projects-alias"
+    alias.symlink_to(world["pub"].parent)
+    (dest / "todoist").symlink_to(os.path.relpath(world["pub"] / "bin" / "todoist", dest))
+    (dest / "tts").symlink_to(alias / "batcave" / "scripts" / "tts.sh")
+    r = run(world)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "1 linked, 2 already in place, 0 need a look" in r.stdout
+    assert not os.readlink(dest / "todoist").startswith("/")  # left as written
+
+
+def test_dangling_link_is_repointed_without_force(world):
+    dest = world["dest"]
+    dest.mkdir(parents=True)
+    (dest / "todoist").symlink_to("/old/clone/that/is/gone/todoist")
+    r = run(world)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "was dangling" in r.stdout
+    assert os.readlink(dest / "todoist") == str(world["pub"] / "bin" / "todoist")
+
+
+def test_existing_link_into_private_repo_is_kept_even_with_force(world):
+    """faramir's todoist points at the private telemetry shim; never undo that."""
+    shim = world["priv"] / "bin" / "todoist"
+    _exe(shim)
+    dest = world["dest"]
+    dest.mkdir(parents=True)
+    (dest / "todoist").symlink_to(shim)
+    for args in ((), ("--force",)):
+        r = run(world, *args)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "kept     todoist" in r.stdout
+        assert os.readlink(dest / "todoist") == str(shim)
+
+
+def test_private_vps_entries_only_with_vps(world):
+    priv = world["priv"]
+    _exe(priv / "bin" / "todoist")
+    (priv / "bin" / "symlinks.manifest").write_text("todoist bin/todoist vps\n")
+    assert run(world).returncode == 0
+    assert os.readlink(world["dest"] / "todoist") == str(world["pub"] / "bin" / "todoist")
+
+
+def test_crlf_manifest_still_works(world):
+    m = world["pub"] / "bin" / "symlinks.manifest"
+    m.write_bytes(m.read_bytes().replace(b"\n", b"\r\n"))
+    r = run(world, "--vps")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert set(links(world["dest"])) == {"pagerduty-alert", "sleep-update", "todoist", "tts"}
+
+
+def test_missing_private_dir_given_explicitly_is_an_error(world, tmp_path):
+    r = run(world, "--private", str(tmp_path / "nope"))
+    assert r.returncode == 2
+    assert "--private directory not found" in r.stderr
+
+
+def test_only_vps_entries_and_no_vps_flag(world):
+    (world["pub"] / "bin" / "symlinks.manifest").write_text("pagerduty-alert bin/pagerduty-alert vps\n")
+    r = run(world)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "0 linked, 0 already in place, 0 need a look" in r.stdout
+
+
 # --- The real manifest stays in step with bin/ ----------------------------
+
+FARAMIR_ONLY = {"ccusage-log", "moshi-notify", "ob-sync-check", "pagerduty-alert", "qmd-receive"}
+
+
+def test_real_manifest_runs_clean_through_the_script(tmp_path):
+    """Run the shipped script on the shipped manifest, not a fixture."""
+    env = dict(os.environ, HOME=str(tmp_path))
+    dest = tmp_path / ".local" / "bin"
+    base = subprocess.run(["bash", str(SCRIPT), "--no-private"],
+                          capture_output=True, text=True, env=env)
+    assert base.returncode == 0, base.stdout + base.stderr
+    without_vps = set(links(dest))
+    vps = subprocess.run(["bash", str(SCRIPT), "--no-private", "--vps"],
+                         capture_output=True, text=True, env=env)
+    assert vps.returncode == 0, vps.stdout + vps.stderr
+    assert set(links(dest)) - without_vps == FARAMIR_ONLY
+    for name, target in links(dest).items():
+        assert Path(target).resolve() == (REPO / _real_manifest_entries()[name]).resolve()
+
 
 def _real_manifest_entries():
     entries = {}

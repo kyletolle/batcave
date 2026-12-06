@@ -25,7 +25,7 @@ Not everything lands here first. New tools start life in `batcave-private`, a pr
 
 Small entry points installed to `~/.local/bin`. Most handle environment sourcing and delegate to `scripts/`; some are self-contained (`pagerduty-alert`, `ob-sync-check`, `qmd-query`).
 
-On a new machine, `bin/install-symlinks.sh` links them all from `bin/symlinks.manifest` (add `--vps` on the VPS for the server-only ones, `--dry-run` to preview). It's safe to re-run: it never overwrites a real file or repoints an existing link without `--force`.
+On a new machine, `bin/install-symlinks.sh` links the wrappers listed in `bin/symlinks.manifest`, plus `batcave-private`'s own manifest when that repo sits alongside (add `--vps` on the VPS for the server-only ones, `--dry-run` to preview). It's safe to re-run: links that already point at the right file are left alone, and it only repoints a link or moves a real file aside with `--force`.
 
 ### `scripts/` — the tools
 

@@ -4,9 +4,11 @@
 # Blank lines and lines starting with # are ignored.
 # Entries tagged `vps` are faramir-only and are skipped unless --vps is given.
 #
-# batcave-private keeps its own bin/symlinks.manifest in the same format. When
-# it exists it is read after this one, and a name it lists wins (that's how the
-# private telemetry shims for todoist and sleep-update take over on faramir).
+# batcave-private can keep its own bin/symlinks.manifest in the same format.
+# When it exists it is read after this one, and a name it lists wins on every
+# machine, so tag faramir-only overrides there `vps` (e.g. the todoist and
+# sleep-update telemetry shims, which need bat-track). An existing link that
+# already points into batcave-private is always left alone.
 
 batspeaker          bin/batspeaker
 claude-start        bin/claude-start
