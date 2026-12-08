@@ -25,13 +25,16 @@ update_rc=$?
 update_ms=$(( ($(date +%s%N) - update_start) / 1000000 ))
 
 # Run embed.
-# --max-docs-per-batch 8: qmd's embed session has a hardcoded 30-min cap. On
-# faramir's 2 CPU cores, a default 64-doc batch of large notes can't finish
-# inside that window, so the session expires mid-batch and removeIncompleteEmbeddings
-# wipes the whole partial batch → "embedded 0 chunks" and the backlog never drains
-# (2026-07-05 stuck re-embed post-mortem). Small batches commit before the cap.
+# qmd's embed session defaults to a 30-min cap. On faramir's 2 CPU cores, a
+# batch of large notes can't finish inside that window, so the session expires
+# mid-batch and removeIncompleteEmbeddings wipes the whole partial batch →
+# "embedded 0 chunks" and the backlog never drains (2026-07-05 stuck re-embed
+# post-mortem). Two guards:
+#   --timeout 180: raise the cap to 3 hours (supported flag since qmd 2.6.3;
+#     replaces the old local patch to dist/store.js).
+#   --max-docs-per-batch 8: small batches commit well before any cap.
 embed_start=$(date +%s%N)
-embed_output=$(qmd embed --max-docs-per-batch 8 2>&1)
+embed_output=$(qmd embed --max-docs-per-batch 8 --timeout 180 2>&1)
 embed_rc=$?
 embed_ms=$(( ($(date +%s%N) - embed_start) / 1000000 ))
 
