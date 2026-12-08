@@ -29,7 +29,9 @@ slack-notify        bin/slack-notify
 sleep-duration      bin/sleep-duration
 sleep-update        bin/sleep-update
 todoist             bin/todoist
+todoist-brief       scripts/todoist_brief.py
 tts                 scripts/tts.sh
+vault-health        scripts/vault_health.py
 weekly-review-llm   bin/weekly-review-llm
 
 # faramir-only

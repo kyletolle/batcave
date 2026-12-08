@@ -227,7 +227,7 @@ def test_existing_link_into_private_repo_is_kept_even_with_force(world):
 
 
 def test_once_private_manifest_exists_it_decides(world):
-    """Off faramir, a stale shim link goes back to the public wrapper with --force."""
+    """Without --vps, a link to the vps-only shim is flagged, never swapped, even with --force."""
     priv = world["priv"]
     shim = priv / "bin" / "todoist"
     _exe(shim)
@@ -235,9 +235,13 @@ def test_once_private_manifest_exists_it_decides(world):
     dest = world["dest"]
     dest.mkdir(parents=True)
     (dest / "todoist").symlink_to(shim)
+    for args in ((), ("--force",)):
+        r = run(world, *args)
+        assert r.returncode == 1 and "VPS-ONLY todoist" in r.stdout, r.stdout
+        assert os.readlink(dest / "todoist") == str(shim)
+    # Off faramir, the way back to the public wrapper is to delete the link.
+    (dest / "todoist").unlink()
     r = run(world)
-    assert r.returncode == 1 and "DIFFERS  todoist" in r.stdout
-    r = run(world, "--force")
     assert r.returncode == 0, r.stdout + r.stderr
     assert os.readlink(dest / "todoist") == str(world["pub"] / "bin" / "todoist")
     r = run(world, "--vps", "--force")
@@ -319,3 +323,20 @@ def test_every_bin_wrapper_is_in_the_manifest():
         if p.name not in not_wrappers and f"bin/{p.name}" not in listed
     ]
     assert not missing, f"add these to bin/symlinks.manifest: {missing}"
+
+
+def test_vps_only_guard_does_not_cover_other_links(world):
+    """A link into the private repo that isn't the skipped vps entry still needs --force."""
+    priv = world["priv"]
+    _exe(priv / "bin" / "todoist")
+    other = priv / "bin" / "something-else"
+    _exe(other)
+    (priv / "bin" / "symlinks.manifest").write_text("todoist bin/todoist vps\n")
+    dest = world["dest"]
+    dest.mkdir(parents=True)
+    (dest / "todoist").symlink_to(other)
+    r = run(world)
+    assert r.returncode == 1 and "DIFFERS  todoist" in r.stdout, r.stdout
+    r = run(world, "--force")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert os.readlink(dest / "todoist") == str(world["pub"] / "bin" / "todoist")
