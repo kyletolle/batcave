@@ -14,7 +14,7 @@
 # What it does:
 #   1. Installs Bun (for QMD)
 #   2. Installs QMD search engine
-#   3. Creates CLI wrapper symlinks (todoist, send-to-readwise, etc.)
+#   3. Links the CLI wrappers via bin/install-symlinks.sh --vps --force
 #   4. Sets up cron jobs (ccusage daily log, disk-watch)
 #   5. Configures Claude Code (settings, commands symlink, plugins)
 #   6. Patches QMD reranker for CPU-only systems (issue #68)
@@ -136,39 +136,21 @@ fi
 echo ""
 
 # --- Step 3: CLI wrapper symlinks ---
+# The link list lives in bin/symlinks.manifest (plus batcave-private's own
+# manifest when that repo is cloned beside this one). --force is right on a
+# fresh box: it moves setup-vps.sh's heredoc wrappers aside to <name>.bak and
+# puts the batcave-private telemetry shims in place of the public todoist and
+# sleep-update. Exit 1 means some link needs a look; that shouldn't stop the
+# rest of the bootstrap, so it only warns.
 echo "[3/11] Setting up CLI wrapper symlinks..."
-mkdir -p "$WRAPPER_DIR"
-
-# Map of wrapper name → script path (relative to the batcave repo)
-declare -A WRAPPERS=(
-  [todoist]="bin/todoist"
-  [send-to-readwise]="bin/send-to-readwise"
-  [claude-start]="bin/claude-start"
-  [extract-session]="bin/extract-session"
-  [llm-panel]="bin/llm-panel"
-  [qmd-receive]="bin/qmd-receive"
-  [qmd-update]="bin/qmd-update"
-  [tts]="scripts/tts.sh"
-  [read-aloud]="bin/read-aloud"
-  [daily-read-aloud]="bin/daily-read-aloud"
-  [batspeaker]="bin/batspeaker"
-  [ccusage-log]="vps/ccusage_daily_log.sh"
-)
-
-for name in "${!WRAPPERS[@]}"; do
-  target="$REPO_DIR/${WRAPPERS[$name]}"
-  link="$WRAPPER_DIR/$name"
-  if [[ -L "$link" ]]; then
-    echo "  $name → already linked"
-  elif [[ -f "$target" ]]; then
-    ln -sf "$target" "$link"
-    echo "  $name → linked"
-  else
-    echo "  $name → SKIPPED (target not found: $target)"
-  fi
-  # Obsidian Sync strips execute bits — ensure targets are executable
-  [[ -f "$target" ]] && chmod +x "$target"
-done
+if ! bash "$REPO_DIR/bin/install-symlinks.sh" --vps --force; then
+  echo "WARNING: install-symlinks.sh flagged links that need a look (see above)."
+  echo "         Fix them, then re-run: $REPO_DIR/bin/install-symlinks.sh --vps --force"
+fi
+if [[ ! -d "$HOME/projects/batcave-private" ]]; then
+  echo "NOTE: batcave-private isn't cloned at ~/projects/batcave-private, so only the"
+  echo "      public wrappers are linked. Clone it, then re-run the command above."
+fi
 echo ""
 
 # --- Step 4: Cron jobs ---

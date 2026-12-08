@@ -19,8 +19,8 @@
 # with --force: forgetting --vps on faramir must not quietly swap them out. To
 # use the regular version on another machine, delete the link and re-run.
 #
-# Rebuilding faramir: bootstrap-vps.sh links todoist to the public wrapper, so
-# run this afterwards with --vps --force to put the private shims back.
+# Rebuilding the VPS: vps/bootstrap-vps.sh runs this with --vps --force. If
+# batcave-private wasn't cloned yet, run it again once it is.
 #
 # Safe to re-run. A link that already resolves to the right file is left as is,
 # however it was written. A dangling link is repointed. A link to somewhere
