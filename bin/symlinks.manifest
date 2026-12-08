@@ -1,0 +1,42 @@
+# symlinks.manifest — what bin/install-symlinks.sh links into ~/.local/bin.
+#
+# One entry per line:  <link name>  <target, relative to this repo>  [vps]
+# Blank lines and lines starting with # are ignored.
+# Entries tagged `vps` are faramir-only and are skipped unless --vps is given.
+#
+# batcave-private can keep its own bin/symlinks.manifest in the same format.
+# When it exists it is read after this one, and a name it lists wins on every
+# machine, so tag faramir-only overrides there `vps` (e.g. the todoist and
+# sleep-update telemetry shims, which need bat-track).
+
+batspeaker          bin/batspeaker
+claude-start        bin/claude-start
+daily-read-aloud    bin/daily-read-aloud
+extract-session     bin/extract-session
+llm-panel           bin/llm-panel
+mempalace           bin/mempalace
+qmd-collection-add  bin/qmd-collection-add
+qmd-http            bin/qmd-http
+qmd-mcp-stdio       bin/qmd-mcp-stdio
+qmd-query           bin/qmd-query
+qmd-update          bin/qmd-update
+read-aloud          bin/read-aloud
+readwise-classify   bin/readwise-classify
+readwise-tag-apply  bin/readwise-tag-apply
+send-to-readwise    bin/send-to-readwise
+shard-audit         bin/shard-audit
+slack-notify        bin/slack-notify
+sleep-duration      bin/sleep-duration
+sleep-update        bin/sleep-update
+todoist             bin/todoist
+todoist-brief       scripts/todoist_brief.py
+tts                 scripts/tts.sh
+vault-health        scripts/vault_health.py
+weekly-review-llm   bin/weekly-review-llm
+
+# faramir-only
+ccusage-log         vps/ccusage_daily_log.sh  vps
+moshi-notify        bin/moshi-notify          vps
+ob-sync-check       bin/ob-sync-check         vps
+pagerduty-alert     bin/pagerduty-alert       vps
+qmd-receive         bin/qmd-receive           vps
