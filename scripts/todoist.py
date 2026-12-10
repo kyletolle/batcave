@@ -650,8 +650,19 @@ def cmd_update(args):
         payload["content"] = args.content
     if args.priority is not None:
         payload["priority"] = args.priority
+    old_desc = task.get("description") or ""
     if args.description is not None:
+        if old_desc and old_desc != args.description:
+            # Replacing is lossy: search output and the audit log both truncate
+            # descriptions, so print the full old text where it can be recovered.
+            print("Replacing the description. Previous text:")
+            for line in old_desc.splitlines():
+                print(f"  | {line}")
         payload["description"] = args.description
+    append = getattr(args, "append_description", None)
+    if append is not None:
+        payload["description"] = (f"{old_desc.rstrip()}\n\n{append}" if old_desc.strip()
+                                  else append)
     if args.labels is not None:
         payload["labels"] = args.labels
 
@@ -663,7 +674,8 @@ def cmd_update(args):
         payload["deadline_lang"] = "en"
 
     if not payload:
-        print("Nothing to update. Use --due, --content, --priority, --description, --labels, or --deadline.")
+        print("Nothing to update. Use --due, --content, --priority, --description, "
+              "--append-description, --labels, or --deadline.")
         sys.exit(1)
 
     pmap = project_map()
@@ -1618,7 +1630,11 @@ def main():
     p_update.add_argument("--due", "-d", help="New due date (natural language)")
     p_update.add_argument("--content", "-c", help="New task content")
     p_update.add_argument("--priority", type=int, choices=[1, 2, 3, 4], help="New priority")
-    p_update.add_argument("--description", help="New description")
+    p_desc = p_update.add_mutually_exclusive_group()
+    p_desc.add_argument("--description",
+                        help="Replace the description (prints the old text first)")
+    p_desc.add_argument("--append-description", metavar="TEXT",
+                        help="Add TEXT after the existing description, separated by a blank line")
     p_update.add_argument("--labels", nargs="*",
                           help="Replace labels (space-separated; bare --labels clears all)")
     p_update.add_argument("--deadline", help="New deadline date (tomorrow, friday, +3, 2026-03-15)")
