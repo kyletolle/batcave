@@ -19,6 +19,7 @@ Usage:
     todoist.py reminders TASK_ID                 List reminders for a task
     todoist.py add-reminder TASK_ID OFFSET [...] Add reminder(s) before due date (--urgent)
     todoist.py remove-reminder REMINDER_ID       Delete a reminder
+    todoist.py add-location-reminder TASK_ID --name N --lat LAT --lon LON  Geofence reminder
     todoist.py add-project NAME [options]        Create a project (--color, --parent)
     todoist.py rename-project NAME NEW_NAME      Rename a project
     todoist.py archive-project NAME              Archive a project (reversible)
@@ -1483,6 +1484,8 @@ def cmd_reminders(args):
     """List reminders for a task."""
     all_reminders = api_get("reminders")
     task_reminders = [r for r in all_reminders if r.get("item_id") == args.task_id]
+    task_locations = [r for r in api_get("location_reminders")
+                      if r.get("item_id") == args.task_id and not r.get("is_deleted")]
 
     # Fetch the task for display
     tasks = api_get("tasks")
@@ -1495,7 +1498,7 @@ def cmd_reminders(args):
     else:
         print(f"Reminders for task {args.task_id}:")
 
-    if not task_reminders:
+    if not task_reminders and not task_locations:
         print("  (none)")
         return
 
@@ -1509,6 +1512,8 @@ def cmd_reminders(args):
         else:
             due = r.get("due", {})
             print(f"  absolute: {due.get('date', '?')}{urgent}  (id: {r['id']})")
+    for r in task_locations:
+        print(f"  {format_location(r)}  (id: {r['id']})")
 
 
 def cmd_add_reminder(args):
@@ -1565,6 +1570,77 @@ def cmd_add_reminder(args):
             print("    ! server did not echo is_urgent — urgency may not have applied")
 
 
+# --- Location reminders (separate API resource: /location_reminders) ---
+
+LOC_TRIGGERS = ("on_enter", "on_leave")
+
+
+def parse_coordinate(value, limit):
+    """Parse a latitude/longitude string; return it normalized or None if invalid."""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not -limit <= f <= limit:
+        return None
+    return str(f)
+
+
+def format_location(r):
+    """One-line description of a location reminder."""
+    verb = "arriving at" if r.get("loc_trigger") == "on_enter" else "leaving"
+    radius = f", {r['radius']} m" if r.get("radius") else ""
+    return f"location: {verb} {r.get('name', '?')} ({r.get('loc_lat')}, {r.get('loc_long')}{radius})"
+
+
+def cmd_add_location_reminder(args):
+    """Add a geofence reminder: fires on arriving at (or leaving) a place.
+
+    Todoist keeps these under their own endpoint, not /reminders.
+    """
+    lat = parse_coordinate(args.lat, 90)
+    lon = parse_coordinate(args.lon, 180)
+    if lat is None or lon is None:
+        print(f"Invalid coordinates: lat={args.lat} lon={args.lon}")
+        sys.exit(1)
+    if args.radius is not None and args.radius <= 0:
+        print("--radius must be a positive number of meters")
+        sys.exit(1)
+
+    tasks = api_get("tasks")
+    task = next((t for t in tasks if t["id"] == args.task_id), None)
+    if not task:
+        print(f"Task {args.task_id} not found.")
+        sys.exit(1)
+
+    payload = {
+        "task_id": args.task_id,
+        "name": args.name,
+        "loc_lat": lat,
+        "loc_long": lon,
+        "loc_trigger": args.trigger,
+    }
+    if args.radius is not None:
+        payload["radius"] = args.radius
+
+    reminder = api_post("location_reminders", payload)
+    log_mutation("add-location-reminder", extra={
+        "reminder_id": reminder.get("id"),
+        "task_id": args.task_id,
+        "task_content": task.get("content"),
+        "name": args.name,
+        "loc_lat": lat,
+        "loc_long": lon,
+        "loc_trigger": args.trigger,
+        "radius": reminder.get("radius"),
+    })
+    pmap = project_map()
+    proj_name = pmap.get(task.get("project_id"), "???")
+    print(f"Location reminder on: [{proj_name}] {task['content']}")
+    print(f"  + {format_location(reminder)}  (id: {reminder.get('id')})")
+    print("  Fires on the mobile app only, with location permission set to Always.")
+
+
 def cmd_remove_reminder(args):
     """Delete a reminder by ID."""
     # Fetch the reminder first for audit logging
@@ -1572,8 +1648,20 @@ def cmd_remove_reminder(args):
     reminder = next((r for r in all_reminders if r["id"] == args.reminder_id), None)
 
     if not reminder:
-        print(f"Reminder {args.reminder_id} not found.")
-        sys.exit(1)
+        loc = next((r for r in api_get("location_reminders")
+                    if r["id"] == args.reminder_id), None)
+        if not loc:
+            print(f"Reminder {args.reminder_id} not found.")
+            sys.exit(1)
+        api_delete(f"location_reminders/{args.reminder_id}")
+        log_mutation("remove-reminder", extra={
+            "reminder_id": args.reminder_id,
+            "task_id": loc.get("item_id"),
+            "type": "location",
+            "name": loc.get("name"),
+        })
+        print(f"Removed: {format_location(loc)}  (id: {args.reminder_id})")
+        return
 
     api_delete(f"reminders/{args.reminder_id}")
 
@@ -1734,6 +1822,18 @@ def main():
     p_add_reminder.add_argument("--urgent", action="store_true",
                                 help="Urgent reminder: full-screen alarm, breaks through silent + DND (iOS 26+)")
 
+    # add-location-reminder
+    p_add_loc = sub.add_parser("add-location-reminder",
+                               help="Add a geofence reminder (arrive at / leave a place)")
+    p_add_loc.add_argument("task_id", help="Task ID to add the reminder to")
+    p_add_loc.add_argument("--name", required=True, help="Place name shown in the reminder")
+    p_add_loc.add_argument("--lat", required=True, help="Latitude, e.g. 51.5007")
+    p_add_loc.add_argument("--lon", required=True, help="Longitude, e.g. -0.1246")
+    p_add_loc.add_argument("--trigger", choices=LOC_TRIGGERS, default="on_enter",
+                           help="on_enter (default) or on_leave")
+    p_add_loc.add_argument("--radius", type=int, default=None,
+                           help="Geofence radius in meters (server default if omitted)")
+
     # remove-reminder
     p_remove_reminder = sub.add_parser("remove-reminder", help="Delete a reminder")
     p_remove_reminder.add_argument("reminder_id", help="Reminder ID to delete")
@@ -1768,6 +1868,7 @@ def main():
         "bulk": cmd_bulk,
         "reminders": cmd_reminders,
         "add-reminder": cmd_add_reminder,
+        "add-location-reminder": cmd_add_location_reminder,
         "remove-reminder": cmd_remove_reminder,
     }
     commands[args.command](args)
