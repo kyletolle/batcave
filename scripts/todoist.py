@@ -98,8 +98,8 @@ class _QuietOnClosedPipe:
 
 def check_token():
     if not TOKEN:
-        print("ERROR: TODOIST_API_TOKEN not found in environment.")
-        print("Run: source ~/.env.sh")
+        print("ERROR: TODOIST_API_TOKEN not found in environment.", file=sys.stderr)
+        print("Run: source ~/.env.sh", file=sys.stderr)
         sys.exit(1)
 
 
