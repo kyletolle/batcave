@@ -21,7 +21,8 @@
 # - Resilience stack (added 2026-04-16): 4GB swap, sysctl tuning, earlyoom config,
 #   Netdata (Tailscale-bound), journald cap
 # - Sets up ob-sync systemd service
-# - Creates .env.sh template and wrapper scripts
+# - Clones the public batcave repo and links its command wrappers
+# - Creates .env.sh template
 # - Configures unattended security upgrades
 #
 # Assumes minimum 4GB RAM on target box (Netdata steady-state ~80-100MB RSS
@@ -442,6 +443,20 @@ systemctl daemon-reload
 echo "ob-sync service created (not yet enabled — run ob login first)."
 echo ""
 
+# --- batcave repo ---
+# Step 16 installs graceful-stop.sh from this clone, its systemd units run
+# scripts out of it, and step 17 links the command wrappers from it. Public
+# repo, so no credentials are needed.
+BATCAVE_DIR="/home/${USERNAME}/projects/batcave"
+if [[ ! -e "$BATCAVE_DIR" ]]; then
+  sudo -u "$USERNAME" -H mkdir -p "/home/${USERNAME}/projects"
+  sudo -u "$USERNAME" -H git clone -q https://github.com/kyletolle/batcave.git "$BATCAVE_DIR"
+  echo "Cloned batcave to ${BATCAVE_DIR}."
+else
+  echo "batcave already at ${BATCAVE_DIR}, not touching it."
+fi
+echo ""
+
 # --- Step 16: failure alerting (moshi-notify@ template + OnFailure dropins) ---
 # When a critical unit fails, systemd fires moshi-notify@<unit>, which routes a
 # Slack line (+ a `bruce` Todoist task if the unit stays down) via
@@ -535,36 +550,17 @@ else
   echo "${ENV_FILE} already exists, not overwriting."
 fi
 
-# Create wrapper scripts directory
+# Command wrappers (todoist, send-to-readwise, claude-start, ...), linked from
+# the batcave clone. The list lives in bin/symlinks.manifest. No --force and no
+# --vps here: re-running this script must not replace links already in place.
+# bootstrap-vps.sh does the --vps --force pass. Exit 1 means a link needs a
+# look, which shouldn't stop setup.
 WRAPPER_DIR="/home/${USERNAME}/.local/bin"
 mkdir -p "$WRAPPER_DIR"
-
-# Todoist wrapper (sources .env.sh itself — no need for bashrc auto-source)
-cat > "${WRAPPER_DIR}/todoist" << 'WRAPPER'
-#!/usr/bin/env bash
-source ~/.env.sh
-python3 ~/vault/3\ Information/Scripts/todoist.py "$@"
-WRAPPER
-chmod +x "${WRAPPER_DIR}/todoist"
-
-# send-to-readwise wrapper
-cat > "${WRAPPER_DIR}/send-to-readwise" << 'WRAPPER'
-#!/usr/bin/env bash
-source ~/.env.sh
-python3 ~/vault/3\ Information/Scripts/send_to_readwise.py "$@"
-WRAPPER
-chmod +x "${WRAPPER_DIR}/send-to-readwise"
-
-# Claude Code launcher (sources .env.sh before starting)
-cat > "${WRAPPER_DIR}/claude-start" << 'WRAPPER'
-#!/usr/bin/env bash
-source ~/.env.sh
-cd ~/vault
-claude "$@"
-WRAPPER
-chmod +x "${WRAPPER_DIR}/claude-start"
-
 chown -R ${USERNAME}:${USERNAME} "/home/${USERNAME}/.local"
+if ! sudo -u "$USERNAME" -H bash "${BATCAVE_DIR}/bin/install-symlinks.sh"; then
+  echo "WARNING: install-symlinks.sh flagged links that need a look (see above)."
+fi
 
 # Add bun, npm-global, and .local/bin to PATH (but NOT auto-sourcing secrets into every shell)
 BASHRC="/home/${USERNAME}/.bashrc"

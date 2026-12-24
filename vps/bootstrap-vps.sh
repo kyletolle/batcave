@@ -138,7 +138,7 @@ echo ""
 # --- Step 3: CLI wrapper symlinks ---
 # The link list lives in bin/symlinks.manifest (plus batcave-private's own
 # manifest when that repo is cloned beside this one). --force is right on a
-# fresh box: it moves setup-vps.sh's heredoc wrappers aside to <name>.bak and
+# fresh box: it moves any real files in the way aside to <name>.bak and
 # puts the batcave-private telemetry shims in place of the public todoist and
 # sleep-update. Exit 1 means some link needs a look; that shouldn't stop the
 # rest of the bootstrap, so it only warns.
@@ -192,7 +192,7 @@ else
 fi
 
 # Statusline script
-STATUSLINE_SRC="$VAULT_DIR/3 Information/Scripts/statusline-command.sh"
+STATUSLINE_SRC="$VAULT_DIR/3 Information/Claude Code/statusline-command.sh"
 STATUSLINE_DST="$CLAUDE_DIR/statusline-command.sh"
 if [[ -f "$STATUSLINE_SRC" ]]; then
   cp "$STATUSLINE_SRC" "$STATUSLINE_DST"

@@ -310,6 +310,6 @@ if [[ -n "$MIGRATE_FROM" ]]; then
   echo ""
   echo "  # Then on the new server, run bootstrap with migration:"
   echo "  ssh kyle@${SERVER_NAME}"
-  echo "  bash ~/vault/3\\ Information/Scripts/bootstrap-vps.sh --from ${MIGRATE_FROM}"
+  echo "  bash ~/projects/batcave/vps/bootstrap-vps.sh --from ${MIGRATE_FROM}"
   echo ""
 fi
