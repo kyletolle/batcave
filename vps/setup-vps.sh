@@ -14,19 +14,20 @@
 # What it does:
 # - Creates 'kyle' user with sudo
 # - Installs and authenticates Tailscale (EARLY — step 3)
-# - Locks down UFW to Tailscale-only SSH immediately (+ Netdata on 19999)
+# - Locks down UFW to Tailscale-only SSH immediately
 # - Installs Node.js 22, Git, tmux, Python 3, fail2ban, earlyoom
 # - Installs obsidian-headless and Claude Code (as kyle, not root)
 # - Hardens SSH (key-only, no root login — with lockout safeguard + OOMScoreAdjust)
 # - Resilience stack (added 2026-04-16): 4GB swap, sysctl tuning, earlyoom config,
-#   Netdata (Tailscale-bound), journald cap
+#   journald cap
+# - Optional, off by default: Netdata, Tailscale-bound on 19999 (--with-netdata)
 # - Sets up ob-sync systemd service
 # - Clones the public batcave repo and links its command wrappers
 # - Creates .env.sh template
 # - Configures unattended security upgrades
 #
-# Assumes minimum 4GB RAM on target box (Netdata steady-state ~80-100MB RSS
-# makes this the practical floor for the CX-class Hetzner boxes we use).
+# Assumes minimum 4GB RAM on target box (the practical floor for the
+# CX-class Hetzner boxes we use). Netdata adds ~80-130MB RSS if you opt in.
 #
 # UNEXERCISED (2026-04-17): The resilience stack steps (memory pressure,
 # Netdata, journald cap) and the sshd OOMScoreAdjust dropin were ported from
@@ -37,6 +38,9 @@
 # Usage:
 #   /root/setup-vps.sh --tailscale-key tskey-auth-... --hostname bruce-vps
 #   /root/setup-vps.sh   # interactive Tailscale auth (fallback)
+#   /root/setup-vps.sh --with-netdata   # also install the Netdata dashboard
+#
+# Leaving --with-netdata off never removes a Netdata that's already installed.
 
 set -euo pipefail
 
@@ -55,12 +59,14 @@ USERNAME="kyle"
 VAULT_PATH="/home/${USERNAME}/vault"
 TAILSCALE_KEY=""
 TAILSCALE_HOSTNAME=""
+WITH_NETDATA=false
 
 # --- Parse flags ---
 while [[ $# -gt 0 ]]; do
   case $1 in
     --tailscale-key) TAILSCALE_KEY="$2"; shift 2 ;;
     --hostname) TAILSCALE_HOSTNAME="$2"; shift 2 ;;
+    --with-netdata) WITH_NETDATA=true; shift ;;
     *) echo "Unknown flag: $1"; exit 1 ;;
   esac
 done
@@ -187,7 +193,9 @@ if ufw status | grep -q "Status: active"; then
     echo "SSH rule tightened to Tailscale subnet."
   fi
   ufw status | grep -q "41641/udp" || ufw allow 41641/udp comment "Tailscale WireGuard"
-  ufw status | grep -q "19999" || ufw allow from 100.64.0.0/10 to any port 19999 proto tcp comment "Netdata (Tailscale only)"
+  if [[ "$WITH_NETDATA" == true ]]; then
+    ufw status | grep -q "19999" || ufw allow from 100.64.0.0/10 to any port 19999 proto tcp comment "Netdata (Tailscale only)"
+  fi
   echo "UFW rules verified."
 else
   ufw default deny incoming
@@ -195,10 +203,12 @@ else
   # SSH restricted to Tailscale subnet (100.64.0.0/10 = CGNAT range used by Tailscale)
   ufw allow from 100.64.0.0/10 to any port 22 proto tcp comment "SSH (Tailscale only)"
   ufw allow 41641/udp comment "Tailscale WireGuard"
-  # Netdata dashboard: loopback + Tailscale only, never public
-  ufw allow from 100.64.0.0/10 to any port 19999 proto tcp comment "Netdata (Tailscale only)"
+  if [[ "$WITH_NETDATA" == true ]]; then
+    # Netdata dashboard: loopback + Tailscale only, never public
+    ufw allow from 100.64.0.0/10 to any port 19999 proto tcp comment "Netdata (Tailscale only)"
+  fi
   ufw --force enable
-  echo "UFW enabled. SSH restricted to Tailscale subnet. WireGuard + Netdata allowed."
+  echo "UFW enabled. SSH restricted to Tailscale subnet. WireGuard allowed."
 fi
 echo ""
 echo "  ┌──────────────────────────────────────────────────────┐"
@@ -224,8 +234,10 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
   curl \
   jq \
   ffmpeg \
-  earlyoom \
-  netdata
+  earlyoom
+if [[ "$WITH_NETDATA" == true ]]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq netdata
+fi
 echo "Done."
 echo ""
 
@@ -365,35 +377,39 @@ systemctl restart earlyoom
 echo "earlyoom configured and running."
 echo ""
 
-# --- Netdata (live monitoring, Tailscale-bound) ---
-echo "[12/17] Configuring Netdata..."
-# Opt out of Netdata Cloud anonymous telemetry (sentinel file)
-touch /etc/netdata/.opt-out-from-anonymous-statistics
+# --- Netdata (optional live monitoring, Tailscale-bound) ---
+if [[ "$WITH_NETDATA" == true ]]; then
+  echo "[12/17] Configuring Netdata..."
+  # Opt out of Netdata Cloud anonymous telemetry (sentinel file)
+  touch /etc/netdata/.opt-out-from-anonymous-statistics
 
-# Bind Netdata to loopback + Tailscale IP only (never public)
-NETDATA_CONF="/etc/netdata/netdata.conf"
-TAILSCALE_IP4=$(tailscale ip -4 2>/dev/null | head -1 || echo "")
-if [[ -n "$TAILSCALE_IP4" ]]; then
-  BIND_LINE="bind socket to IP = 127.0.0.1 ${TAILSCALE_IP4}"
-else
-  # Fallback: loopback only if Tailscale isn't up yet (shouldn't happen at this point)
-  BIND_LINE="bind socket to IP = 127.0.0.1"
-fi
-
-if grep -q "^\s*bind socket to IP" "$NETDATA_CONF" 2>/dev/null; then
-  sed -i "s|^\s*bind socket to IP.*|\t${BIND_LINE}|" "$NETDATA_CONF"
-else
-  # Insert under [web] section, creating it if absent
-  if grep -q "^\[web\]" "$NETDATA_CONF" 2>/dev/null; then
-    sed -i "/^\[web\]/a\\\t${BIND_LINE}" "$NETDATA_CONF"
+  # Bind Netdata to loopback + Tailscale IP only (never public)
+  NETDATA_CONF="/etc/netdata/netdata.conf"
+  TAILSCALE_IP4=$(tailscale ip -4 2>/dev/null | head -1 || echo "")
+  if [[ -n "$TAILSCALE_IP4" ]]; then
+    BIND_LINE="bind socket to IP = 127.0.0.1 ${TAILSCALE_IP4}"
   else
-    printf '\n[web]\n\t%s\n' "$BIND_LINE" >> "$NETDATA_CONF"
+    # Fallback: loopback only if Tailscale isn't up yet (shouldn't happen at this point)
+    BIND_LINE="bind socket to IP = 127.0.0.1"
   fi
+
+  if grep -q "^\s*bind socket to IP" "$NETDATA_CONF" 2>/dev/null; then
+    sed -i "s|^\s*bind socket to IP.*|\t${BIND_LINE}|" "$NETDATA_CONF"
+  else
+    # Insert under [web] section, creating it if absent
+    if grep -q "^\[web\]" "$NETDATA_CONF" 2>/dev/null; then
+      sed -i "/^\[web\]/a\\\t${BIND_LINE}" "$NETDATA_CONF"
+    else
+      printf '\n[web]\n\t%s\n' "$BIND_LINE" >> "$NETDATA_CONF"
+    fi
+  fi
+  systemctl enable --now netdata
+  systemctl restart netdata
+  echo "Netdata bound to 127.0.0.1 ${TAILSCALE_IP4:-} — dashboard at http://${TAILSCALE_IP4:-<tailscale-ip>}:19999"
+  echo "  NOTE: use the IP, not the hostname. The v2 SPA half-renders on hostname URLs."
+else
+  echo "[12/17] Skipping Netdata (opt in with --with-netdata)."
 fi
-systemctl enable --now netdata
-systemctl restart netdata
-echo "Netdata bound to 127.0.0.1 ${TAILSCALE_IP4:-} — dashboard at http://${TAILSCALE_IP4:-<tailscale-ip>}:19999"
-echo "  NOTE: use the IP, not the hostname. The v2 SPA half-renders on hostname URLs."
 echo ""
 
 # --- journald cap (disk hygiene) ---

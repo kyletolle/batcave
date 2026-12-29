@@ -543,7 +543,10 @@ check "disk-watch cron job" "crontab -l 2>/dev/null | grep -q disk-watch"
 check "moshi-hook installed" "command -v moshi-hook"
 check "moshi-hook service running" "systemctl --user is-active --quiet homebrew.moshi-hook 2>/dev/null"
 check "earlyoom active" "systemctl is-active --quiet earlyoom"
-check "netdata active" "systemctl is-active --quiet netdata"
+# Netdata is opt-in (setup-vps.sh --with-netdata), so only check it where it exists
+if systemctl cat netdata.service &>/dev/null; then
+  check "netdata active" "systemctl is-active --quiet netdata"
+fi
 check "swap file active" "swapon --show | grep -q /swapfile"
 check "Claude Code memory dir" "test -d $CLAUDE_PROJECT_DIR/memory"
 check "Project settings.local.json" "test -f $CLAUDE_PROJECT_DIR/settings.local.json"
